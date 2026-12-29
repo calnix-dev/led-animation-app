@@ -8,7 +8,7 @@ For badges that show up as USB `0416:5020`, also sold for the Badge Magic app:
 
 | Firmware on your badge | What it can show |
 |---|---|
-| **Calnix's firmware** (a project of its own) | 8 shades for each dot, up to 60 pictures a second, 256 KB |
+| **Calnix's firmware**: See [repository](https://github.com/calnix-dev/Calnixs-led-badge-firmware) | 8 shades for each dot, up to 60 pictures a second, 256 KB |
 | **Original firmware**, as bought | dots on or off, up to 15 pictures a second, 8000 bytes |
 
 Two animations are included, each also in a simple version for the original firmware: **40C3** and **AFK**.
