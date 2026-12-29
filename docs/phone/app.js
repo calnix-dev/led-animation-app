@@ -7,9 +7,9 @@ const LOOKS = [0, 1, 2, 3, 5, 8, 11, 15].map(level => (level / 15) ** (1 / 2.2))
 const COLORS = { red: ["#ff3b28", "#2a0b09", "#120404"], green: ["#3dff5a", "#0a260e", "#031004"], blue: ["#3d7bff", "#0b1430", "#040814"],
   white: ["#f4f8ff", "#22242a", "#0c0d10"], yellow: ["#ffd21f", "#2a2207", "#120e03"], pink: ["#ff5fb8", "#2a0f1f", "#12060d"] };
 // Written out in full: Bluefy can't read the short numbers
-const [SERVICE, WRITE, INFO, FIRMWARE] = ["fee0", "fee1", "180a", "2a26"].map(short => `0000${short}-0000-1000-8000-00805f9b34fb`);
+const [SERVICE, WRITE, PACKED, INFO, FIRMWARE] = ["fee0", "fee1", "fee2", "180a", "2a26"].map(short => `0000${short}-0000-1000-8000-00805f9b34fb`);
 const $ = id => document.getElementById(id);
-const nextFrame = () => new Promise(done => setTimeout(done, 0));
+const pause = ms => new Promise(done => setTimeout(done, ms));
 const capital = text => text[0].toUpperCase() + text.slice(1);
 
 // ---- what a badge gets: 64 bytes that describe up to 8 messages, then their dots ----
@@ -151,6 +151,11 @@ async function inflate(bytes) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+async function deflate(bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 function readPack(buffer) {
   const bytes = new Uint8Array(buffer);
   if (new TextDecoder().decode(bytes.subarray(0, 8)) !== "CNXLIB1\n") throw new Error("This is not a library file for this app.");
@@ -158,7 +163,8 @@ function readPack(buffer) {
   const items = JSON.parse(new TextDecoder().decode(bytes.subarray(12, start)));
   for (const item of items) for (const part of item.parts) {
     if (start + part.at + part.length > bytes.length) throw new Error("The library file is not complete. Copy it to the phone again.");
-    part.load = () => inflate(bytes.subarray(start + part.at, start + part.at + part.length));
+    part.packed = async () => bytes.slice(start + part.at, start + part.at + part.length);
+    part.load = async () => inflate(await part.packed());
   }
   return items;
 }
@@ -187,7 +193,7 @@ let chosen = null, draft = null;   // the item that's shown; what is being made
 
 function ownItem({ id, title, payload }) {
   return { id, title, group: "My own", about: "", own: true, seconds: films(payload).reduce((sum, f) => sum + f.count * f.ms, 0) / 1000,
-    parts: [{ badge: "", upright: false, size: payload.length, load: async () => payload }] };
+    parts: [{ badge: "", upright: false, size: payload.length, load: async () => payload, packed: () => deflate(payload) }] };
 }
 
 function fillList() {
@@ -328,7 +334,7 @@ function fillSeveral() {
     button.textContent = sent.has(color) ? "Again" : "Send";
     if (!sent.has(color) && !orders.of(chosen).slice(0, n).some(c => !sent.has(c))) button.className = "go";
     button.disabled = !!sending || !navigator.bluetooth;
-    button.onclick = () => send(payloads[n], color);
+    button.onclick = () => send(n, color);
     row.append(light, name, button);
     return row;
   }));
@@ -349,7 +355,8 @@ function question(text, pin = false) {
   return new Promise(done => { $("ask").onclose = () => done($("ask").returnValue === "yes" ? (pin ? $("answer").value : true) : null); });
 }
 
-async function send(payload, color = "") {
+async function send(place, color = "") {
+  const payload = payloads[place], part = chosen?.parts[place];
   if (sending || !payload) return;
   const which = color ? `the ${color} badge` : "the badge", job = sending = { stop: false };
   let device = null, awake = null;
@@ -363,7 +370,7 @@ async function send(payload, color = "") {
     device = await chooseDevice();
     say(`Sending to ${which}. Keep this page open and the phone near it.`);
     try { awake = await navigator.wakeLock?.request("screen"); } catch { /* the screen may go dark, then */ }
-    await upload(device, stamped(payload), job);
+    await upload(device, payload, part.packed, job);
     const took = job.took < 90 ? `${Math.ceil(job.took)} seconds` : `${(job.took / 60).toFixed(1)} minutes`;
     if (color) {
       sent.add(color);
@@ -401,18 +408,20 @@ async function chooseDevice() {
 
 /** Refuse what the firmware on this badge can't show, before anything on it is overwritten. */
 async function checkFirmware(server, payload) {
-  if (payload.length <= ORIGINAL_ROOM && !hasShades(payload)) return;
+  const needed = payload.length > ORIGINAL_ROOM || hasShades(payload);
   let version = null;
   try {
     const value = await (await (await server.getPrimaryService(INFO)).getCharacteristic(FIRMWARE)).readValue();
     version = new TextDecoder().decode(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
   } catch { /* asked below */ }
   if (version === null) {
-    if (!await question("The badge didn't tell which firmware it has. This animation needs Calnix's firmware v2.0 or newer. Does it have that?")) throw new Error("Nothing was sent.");
-    return;
+    if (needed && !await question("The badge didn't tell which firmware it has. This animation needs Calnix's firmware v2.0 or newer. Does it have that?")) throw new Error("Nothing was sent.");
+    return 0;
   }
   const found = /calnix-v(\d+)\.(\d+)/i.exec(version), number = found ? +found[1] * 100 + +found[2] : 0;
+  if (!needed) return number;
   if (number < (needsBig(payload) ? 200 : 105)) throw new Error(`This needs Calnix's firmware ${needsBig(payload) ? "v2.0" : "v1.5"} or newer, and the badge has ${found ? found[0] : "another one"}. Nothing was sent.`);
+  return number;
 }
 
 function pinPacket(pin) {
@@ -421,11 +430,122 @@ function pinPacket(pin) {
   return packet;
 }
 
-async function upload(device, payload, job) {
+const put = (line, bytes) => line.writeValueWithResponse ? line.writeValueWithResponse(bytes) : line.writeValue(bytes);
+
+function progress(job, done) {
+  const now = performance.now();
+  if (now - job.drawn < 250) return;
+  job.drawn = now;
+  const rest = (now - job.begin) / 1000 / done * (1 - done);
+  $("bar").value = done;
+  $("left").textContent = `${Math.floor(done * 100)} %${now - job.begin > 3000 ? `, ${rest > 90 ? `about ${Math.round(rest / 60)} minutes` : `${Math.ceil(rest)} seconds`} left` : ""}`;
+}
+
+async function upload(device, payload, packed, job) {
   const server = await device.gatt.connect();
-  await checkFirmware(server, payload);
-  const line = await (await server.getPrimaryService(SERVICE)).getCharacteristic(WRITE);
-  const write = bytes => line.writeValueWithResponse ? line.writeValueWithResponse(bytes) : line.writeValue(bytes);
+  const version = await checkFirmware(server, payload);
+  const service = await server.getPrimaryService(SERVICE);
+  Object.assign(job, { begin: performance.now(), drawn: 0 });
+  let quick = null;
+  if (window.CompressionStream && window.DecompressionStream) try { quick = await service.getCharacteristic(PACKED); } catch { /* older firmware */ }
+  if (quick) await uploadPacked(device, await packed(), payload.length, job);
+  else if (version >= 204) throw new Error("the phone still has the badge's old firmware in mind. Turn Bluetooth off and on in the iPhone's settings, then try again.");
+  else await uploadPlain(device, await service.getCharacteristic(WRITE), stamped(payload), job);
+  job.took = (performance.now() - job.begin) / 1000;
+}
+
+// ---- the quick way, since v2.4: compressed. See unpack.h of the firmware ----
+
+const BUSY = 1, DONE = 2; // what the badge says. 0 is nothing yet, 3 that it failed
+const WHY = ["", "the data was damaged", "the data was damaged", "its memory failed", "this is not an animation", "something else was started on it"];
+
+async function uploadPacked(device, data, size, job) {
+  const now = new Date(), begin = new Uint8Array(16), numbers = new DataView(begin.buffer);
+  begin.set([1, 0, now.getFullYear() & 255, now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()]);
+  numbers.setUint32(8, data.length, true);
+  numbers.setUint32(12, size, true);
+
+  let line, pinLine, state, at = 0, begun = false, stuck = 0, breaks = 0, starts = 0;
+  const ask = async () => {
+    const v = await line.readValue();
+    return state = { is: v.getUint8(1), room: Math.max(16, v.getUint8(2) - 4), locked: v.getUint8(3), got: v.getUint32(4, true), of: v.getUint32(8, true), why: v.getUint8(12) };
+  };
+  const open = async () => {
+    if (!device.gatt.connected) {
+      const gone = pause(8000).then(() => { throw new Error("the badge doesn't answer"); });
+      await Promise.race([device.gatt.connect(), gone]);
+    }
+    const service = await device.gatt.getPrimaryService(SERVICE);
+    line = await service.getCharacteristic(PACKED);
+    pinLine = await service.getCharacteristic(WRITE);
+    await ask();
+    while (state.locked) {
+      const pin = job.pin ?? await question("Type the PIN that the badge shows.", true);
+      if (pin === null) throw Object.assign(new Error("Nothing was sent."), { final: true });
+      job.pin = null;
+      if (/^\d{4}$/.test(pin)) try { await put(pinLine, pinPacket(pin)); job.pin = pin; } catch (e) { if (!device.gatt.connected) throw e; }
+      await ask();
+    }
+  };
+
+  for (;;) {
+    if (job.stop) throw new Error("Stopped.");
+    if (begun && at >= data.length && !device.gatt.connected) return; // it plays, and has turned off its Bluetooth
+    try {
+      if (!line || !device.gatt.connected) {
+        await open();
+        begun = begun && state.is === BUSY && state.of === data.length; // go on where it was
+        if (begun) at = state.got;
+      }
+      if (!begun) {
+        if (++starts > 3) throw Object.assign(new Error("the badge couldn't take it, three times"), { final: true });
+        await put(line, begin);
+        begun = true;
+        at = 0;
+      }
+      if (at < data.length) {
+        const part = data.subarray(at, at + state.room), piece = new Uint8Array(4 + part.length);
+        piece.set([2, at & 255, at >> 8 & 255, at >> 16]);
+        piece.set(part, 4);
+        await put(line, piece);
+        at += part.length;
+        stuck = 0;
+        progress(job, at / data.length);
+        continue;
+      }
+      // All of it is there. Is it right?
+      await ask();
+      if (state.is === DONE) return;
+      if (state.is !== BUSY) begun = false;
+      else if (++stuck > 100) throw Object.assign(new Error("the badge doesn't finish"), { final: true });
+      else await pause(50);
+    } catch (e) {
+      if (e.final) throw e;
+      if (!device.gatt.connected || !line) {
+        if (begun && at >= data.length) continue;
+        if (++breaks > 4) throw new Error(`the connection broke at ${Math.round(100 * at / data.length)} %. Turn on BT-PAIRING again and send it once more. (${e.message || e})`);
+        line = null;
+        $("left").textContent = "Connecting again...";
+        await pause(300);
+        continue;
+      }
+      // It refused something: because it is busy, or since an answer got lost
+      if (++stuck > 60) throw new Error(`the badge stopped taking it at ${Math.round(100 * at / data.length)} %. (${e.message || e})`);
+      try { await ask(); } catch { continue; }
+      if (state.is === BUSY && begun) at = state.got;
+      else {
+        if (begun && WHY[state.why] && state.why > 2) throw new Error(`the badge says: ${WHY[state.why]}`);
+        begun = false;
+      }
+      await pause(40);
+    }
+  }
+}
+
+// ---- the slow way, for all others ----
+
+async function uploadPlain(device, line, payload, job) {
+  const write = bytes => put(line, bytes);
   const works = async bytes => { try { await write(bytes); return true; } catch (e) { if (!device.gatt.connected) throw e; return false; } };
   const first = payload.slice(0, CHUNK);
   // The firmware wants a PIN first. With its PIN turned off that is 0000, else it shows one.
@@ -438,8 +558,6 @@ async function upload(device, payload, job) {
     }
     await write(first);
   }
-  const begin = performance.now();
-  let drawn = 0;
   for (let at = CHUNK; at < payload.length; at += CHUNK) {
     if (job.stop) throw new Error("Stopped.");
     try {
@@ -447,15 +565,8 @@ async function upload(device, payload, job) {
     } catch (e) {
       throw new Error(`the connection broke at ${Math.round(100 * at / payload.length)} %. Turn on BT-PAIRING again and send it once more. (${e.message || e})`);
     }
-    const now = performance.now();
-    if (now - drawn > 250) {
-      drawn = now;
-      const done = (at + CHUNK) / payload.length, rest = (now - begin) / 1000 / (at / CHUNK) * (payload.length - at) / CHUNK;
-      $("bar").value = done;
-      $("left").textContent = `${Math.floor(done * 100)} %${now - begin > 3000 ? `, ${rest > 90 ? `about ${Math.round(rest / 60)} minutes` : `${Math.ceil(rest)} seconds`} left` : ""}`;
-    }
+    progress(job, Math.min(1, (at + CHUNK) / payload.length));
   }
-  job.took = (performance.now() - begin) / 1000;
 }
 
 // ---- making your own ----
@@ -636,7 +747,7 @@ let picture = null; // {title, width, height, frames}
 async function openPicture(file) {
   if (!file) return;
   say("Reading the picture...");
-  await nextFrame();
+  await pause(0);
   try {
     const bytes = new Uint8Array(await file.arrayBuffer()), gif = bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46;
     picture = { title: file.name.replace(/\.\w+$/, ""), ...gif ? readGif(bytes) : await readPicture(file) };
@@ -705,7 +816,7 @@ async function start() {
   try { $("color").value = localStorage.getItem("color") || "green"; } catch { $("color").value = "green"; }
   if (!$("color").value) $("color").value = "green";
   $("color").onchange = () => { try { localStorage.setItem("color", $("color").value); } catch { /* only for now, then */ } if (chosen) setUpScreens(); };
-  $("send").onclick = () => send(payloads[0]);
+  $("send").onclick = () => send(0);
   $("stop").onclick = () => { if (sending) { sending.stop = true; $("left").textContent = "Stopping..."; } };
   $("tab-library").onclick = () => tab("library");
   $("tab-make").onclick = () => tab("make");
