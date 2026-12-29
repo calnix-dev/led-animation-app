@@ -1,0 +1,6 @@
+title = "AFK, simple"
+about = "For any badge: the letters appear one by one, then blink"
+
+[[message]]
+image = "../pictures/afk-simple.gif"
+speed = 3

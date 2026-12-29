@@ -1,0 +1,7 @@
+title = "AFK"
+about = "Away from keyboard: shaded letters, with a glint now and then"
+
+[[message]]
+image = "../pictures/afk.gif"
+speed = 10
+shades = true

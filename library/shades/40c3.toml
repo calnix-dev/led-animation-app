@@ -1,0 +1,7 @@
+title = "40C3"
+about = "The name of the congress, with a light that sweeps across it"
+
+[[message]]
+image = "../pictures/40c3.gif"
+speed = 10
+shades = true

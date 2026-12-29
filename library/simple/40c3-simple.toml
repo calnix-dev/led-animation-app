@@ -1,0 +1,6 @@
+title = "40C3, simple"
+about = "For any badge: a dark stripe that sweeps across the letters"
+
+[[message]]
+image = "../pictures/40c3-simple.gif"
+speed = 8

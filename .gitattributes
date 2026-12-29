@@ -1,0 +1,5 @@
+* text=auto
+*.sh text eol=lf
+badge text eol=lf
+badge-gui text eol=lf
+*.rules text eol=lf
