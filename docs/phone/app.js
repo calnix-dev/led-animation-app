@@ -6,7 +6,8 @@ const SHADE_FPS = [2, 4, 6, 8, 10, 15, 20, 30, 40, 60];
 const LOOKS = [0, 1, 2, 3, 5, 8, 11, 15].map(level => (level / 15) ** (1 / 2.2));
 const COLORS = { red: ["#ff3b28", "#2a0b09", "#120404"], green: ["#3dff5a", "#0a260e", "#031004"], blue: ["#3d7bff", "#0b1430", "#040814"],
   white: ["#f4f8ff", "#22242a", "#0c0d10"], yellow: ["#ffd21f", "#2a2207", "#120e03"], pink: ["#ff5fb8", "#2a0f1f", "#12060d"] };
-const SERVICE = 0xfee0, WRITE = 0xfee1, INFO = 0x180a, FIRMWARE = 0x2a26;
+// Written out in full: Bluefy can't read the short numbers
+const [SERVICE, WRITE, INFO, FIRMWARE] = ["fee0", "fee1", "180a", "2a26"].map(short => `0000${short}-0000-1000-8000-00805f9b34fb`);
 const $ = id => document.getElementById(id);
 const nextFrame = () => new Promise(done => setTimeout(done, 0));
 const capital = text => text[0].toUpperCase() + text.slice(1);
@@ -359,7 +360,7 @@ async function send(payload, color = "") {
   if (chosen.parts.length > 1) fillSeveral();
   say(`Choose the badge in the list. Only ${which} should be in BT-PAIRING now.`);
   try {
-    device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }], optionalServices: [INFO] });
+    device = await chooseDevice();
     say(`Sending to ${which}. Keep this page open and the phone near it.`);
     try { awake = await navigator.wakeLock?.request("screen"); } catch { /* the screen may go dark, then */ }
     await upload(device, stamped(payload), job);
@@ -371,8 +372,7 @@ async function send(payload, color = "") {
         : `All badges are done, the last one took ${took}. With radio sync they find each other. Otherwise tap all lower buttons at the same moment.`, "good");
     } else say(`Sent in ${took}. The badge plays it now.`, "good");
   } catch (e) {
-    const none = e.name === "NotFoundError" || /cancel/i.test(e.message ?? "");
-    say(job.stop ? "Stopped. The badge has no complete animation now, so send one again." : none ? "No badge was chosen. Is it in BT-PAIRING?" : `It didn't work: ${e.message || e}`, "bad");
+    say(job.stop ? "Stopped. The badge has no complete animation now, so send one again." : nobody(e) ? "No badge was chosen. Is it in BT-PAIRING?" : `It didn't work: ${e.message || e}`, "bad");
   } finally {
     try { device?.gatt.disconnect(); } catch { /* it's gone already */ }
     try { await awake?.release(); } catch { /* same */ }
@@ -380,6 +380,22 @@ async function send(payload, color = "") {
     $("busy").hidden = true;
     $("send").disabled = !navigator.bluetooth;
     if (chosen.parts.length > 1) fillSeveral();
+  }
+}
+
+const nobody = e => e.name === "NotFoundError" || /cancel/i.test(e.message ?? "");
+
+async function chooseDevice() {
+  const ask = wish => navigator.bluetooth.requestDevice(wish);
+  try {
+    return await ask({ filters: [{ services: [SERVICE] }], optionalServices: [INFO] });
+  } catch (e) {
+    if (nobody(e)) throw e;
+    try {
+      return await ask({ acceptAllDevices: true, optionalServices: [SERVICE, INFO] }); // lists everything nearby
+    } catch (again) {
+      throw nobody(again) ? again : new Error(`${e.message || e} / ${again.message || again}`);
+    }
   }
 }
 
