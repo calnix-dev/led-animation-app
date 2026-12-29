@@ -81,6 +81,10 @@ dialog::backdrop { background: #000a; }
   <div id="list"></div>
   <label class="file">Open a library file...<input id="pack" type="file"></label>
   <p class="soft" id="packed">Drawn more on your computer? make_phone.py packs them all into my-library.badge. It stays on this phone.</p>
+  <h1 style="margin-top:26px">Names for your badges</h1>
+  <p class="soft">With names, all badges can be in BT-PAIRING at once, and you can tell them apart in the list. Do this once for each badge.</p>
+  <div class="row"><select id="name" aria-label="Name for the badge" style="margin:0"></select><button id="give">Name a badge</button></div>
+  <p id="named" class="soft" role="status"></p>
 </section>
 <section id="make" hidden>
   <h1>Text</h1>
@@ -103,7 +107,7 @@ dialog::backdrop { background: #000a; }
 </main>
 <dialog id="ask"><form method="dialog"><p id="question"></p><input id="answer" type="text" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="PIN">
 <div class="row"><button value="no">Cancel</button><button class="go" value="yes" id="yes">OK</button></div></form></dialog>
-<script src="font.js?3"></script>
-<script src="app.js?3"></script>
+<script src="font.js?4"></script>
+<script src="app.js?4"></script>
 </body>
 </html>

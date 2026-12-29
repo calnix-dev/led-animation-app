@@ -7,7 +7,7 @@ const LOOKS = [0, 1, 2, 3, 5, 8, 11, 15].map(level => (level / 15) ** (1 / 2.2))
 const COLORS = { red: ["#ff3b28", "#2a0b09", "#120404"], green: ["#3dff5a", "#0a260e", "#031004"], blue: ["#3d7bff", "#0b1430", "#040814"],
   white: ["#f4f8ff", "#22242a", "#0c0d10"], yellow: ["#ffd21f", "#2a2207", "#120e03"], pink: ["#ff5fb8", "#2a0f1f", "#12060d"] };
 // Written out in full: Bluefy can't read the short numbers
-const [SERVICE, WRITE, PACKED, INFO, FIRMWARE] = ["fee0", "fee1", "fee2", "180a", "2a26"].map(short => `0000${short}-0000-1000-8000-00805f9b34fb`);
+const [SERVICE, WRITE, PACKED, INFO, FIRMWARE, SETTINGS, SETTING] = ["fee0", "fee1", "fee2", "180a", "2a26", "f055", "f057"].map(short => `0000${short}-0000-1000-8000-00805f9b34fb`);
 const $ = id => document.getElementById(id);
 const pause = ms => new Promise(done => setTimeout(done, ms));
 const capital = text => text[0].toUpperCase() + text.slice(1);
@@ -363,11 +363,14 @@ async function send(place, color = "") {
   $("busy").hidden = false;
   $("bar").removeAttribute("value");
   $("left").textContent = "";
-  $("send").disabled = true;
+  $("send").disabled = $("give").disabled = true;
   if (chosen.parts.length > 1) fillSeveral();
-  say(`Choose the badge in the list. Only ${which} should be in BT-PAIRING now.`);
+  say(color ? `Choose "Badge ${color}" in the list. If it has no name yet, only ${which} should be in BT-PAIRING now.` : "Choose the badge in the list.");
   try {
     device = await chooseDevice();
+    const other = color && /^Badge (\w+)/.exec(device.name ?? "")?.[1];
+    if (other && other !== color && !await question(`This badge is called "${device.name}". Send it the part for ${color} anyway?`))
+      throw new Error("Nothing was sent.");
     say(`Sending to ${which}. Keep this page open and the phone near it.`);
     try { awake = await navigator.wakeLock?.request("screen"); } catch { /* the screen may go dark, then */ }
     await upload(device, payload, part.packed, job);
@@ -375,7 +378,7 @@ async function send(place, color = "") {
     if (color) {
       sent.add(color);
       const missing = orders.of(chosen).filter(c => !sent.has(c));
-      say(missing.length ? `${capital(color)} is done, it took ${took}. Now turn on BT-PAIRING on ${missing[0]}.`
+      say(missing.length ? `${capital(color)} is done, it took ${took}. Next is ${missing[0]}, in BT-PAIRING too.`
         : `All badges are done, the last one took ${took}. With radio sync they find each other. Otherwise tap all lower buttons at the same moment.`, "good");
     } else say(`Sent in ${took}. The badge plays it now.`, "good");
   } catch (e) {
@@ -385,7 +388,7 @@ async function send(place, color = "") {
     try { await awake?.release(); } catch { /* same */ }
     sending = null;
     $("busy").hidden = true;
-    $("send").disabled = !navigator.bluetooth;
+    $("send").disabled = $("give").disabled = !navigator.bluetooth;
     if (chosen.parts.length > 1) fillSeveral();
   }
 }
@@ -395,14 +398,47 @@ const nobody = e => e.name === "NotFoundError" || /cancel/i.test(e.message ?? ""
 async function chooseDevice() {
   const ask = wish => navigator.bluetooth.requestDevice(wish);
   try {
-    return await ask({ filters: [{ services: [SERVICE] }], optionalServices: [INFO] });
+    return await ask({ filters: [{ services: [SERVICE] }], optionalServices: [INFO, SETTINGS] });
   } catch (e) {
     if (nobody(e)) throw e;
     try {
-      return await ask({ acceptAllDevices: true, optionalServices: [SERVICE, INFO] }); // lists everything nearby
+      return await ask({ acceptAllDevices: true, optionalServices: [SERVICE, INFO, SETTINGS] }); // lists everything nearby
     } catch (again) {
       throw nobody(again) ? again : new Error(`${e.message || e} / ${again.message || again}`);
     }
+  }
+}
+
+/** Give a badge the name that the Bluetooth list shows. It's kept in the badge's settings. */
+async function giveName() {
+  if (sending) return;
+  const name = $("name").value;
+  sending = { stop: false };
+  $("give").disabled = $("send").disabled = true;
+  if (chosen?.parts.length > 1) fillSeveral();
+  const tell = (text, kind) => { $("named").textContent = text; $("named").className = kind ?? "soft"; };
+  tell(`Choose the badge that should be called "${name}". Only that one should be in BT-PAIRING now.`);
+  let device = null;
+  try {
+    device = await chooseDevice();
+    tell("Naming it...");
+    const server = await device.gatt.connect();
+    let line;
+    try { line = await (await server.getPrimaryService(SETTINGS)).getCharacteristic(SETTING); } catch { throw new Error("this badge can't be named. It needs Calnix's firmware."); }
+    await put(line, Uint8Array.of(4, 1, ...new TextEncoder().encode(name)));
+    await put(line, Uint8Array.of(6)); // save the settings
+    // It only shows the new name after a restart, and restarts before it can answer
+    await Promise.race([put(line, Uint8Array.of(1, 2)).catch(() => {}), pause(4000)]);
+    tell(`Done. The badge restarts and is called "${name}" from now on.`, "good");
+    const next = $("name").selectedIndex + 1;
+    if (next < $("name").length) $("name").selectedIndex = next;
+  } catch (e) {
+    tell(nobody(e) ? "No badge was chosen. Is it in BT-PAIRING?" : `It didn't work: ${e.message || e}`, "bad");
+  } finally {
+    try { device?.gatt.disconnect(); } catch { /* it's gone already */ }
+    sending = null;
+    $("give").disabled = $("send").disabled = !navigator.bluetooth;
+    if (chosen?.parts.length > 1) fillSeveral();
   }
 }
 
@@ -811,7 +847,9 @@ async function openPack(file) {
 
 async function start() {
   $("where").hidden = !!navigator.bluetooth;
-  $("send").disabled = !navigator.bluetooth;
+  $("send").disabled = $("give").disabled = !navigator.bluetooth;
+  for (const n of ["", " 2"]) for (const color of Object.keys(COLORS)) $("name").add(new Option(`Badge ${color}${n}`));
+  $("give").onclick = giveName;
   for (const color of Object.keys(COLORS)) $("color").add(new Option(`${capital(color)} badge`, color));
   try { $("color").value = localStorage.getItem("color") || "green"; } catch { $("color").value = "green"; }
   if (!$("color").value) $("color").value = "green";
