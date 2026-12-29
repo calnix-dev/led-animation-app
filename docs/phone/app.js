@@ -355,22 +355,53 @@ function question(text, pin = false) {
   return new Promise(done => { $("ask").onclose = () => done($("ask").returnValue === "yes" ? (pin ? $("answer").value : true) : null); });
 }
 
+// iPhones keep showing the first name they ever saw of a badge. So this remembers which one is which by the phone's own number for it.
+const known = {
+  all: (() => { try { return JSON.parse(localStorage.getItem("badges")) ?? {}; } catch { return {}; } })(),
+  any() { return Object.keys(this.all).length > 0; },
+  color(device) { return /^Badge (\w+)/.exec(this.all[device.id] ?? "")?.[1]; },
+  set(device, name) {
+    if (!device.id) return;
+    this.all[device.id] = name;
+    try { localStorage.setItem("badges", JSON.stringify(this.all)); } catch { /* only for now, then */ }
+  },
+};
+
+/** Which part of the linked show does this badge get? The one asked for, unless it's known to be another badge. */
+async function partFor(device, color) {
+  const order = orders.of(chosen), its = known.color(device);
+  if (its === color) return color;
+  if (order.includes(its)) {
+    if (sent.has(its) && !await question(`This is the ${its} badge, and it has its part already. Send it again?`)) throw new Error("Nothing was sent.");
+    return its;
+  }
+  const name = its ? known.all[device.id] : /^Badge \w+/.test(device.name ?? "") ? device.name : "";
+  if (!its && name.split(" ")[1] === color) return color;
+  const ask = name ? `This badge is called "${name}". Send it the part for ${color} anyway?`
+    : known.any() ? `This badge isn't known yet. Is it the ${color} one? To have it recognized, name it below the list.` : "";
+  if (ask && !await question(ask)) throw new Error("Nothing was sent.");
+  return color;
+}
+
 async function send(place, color = "") {
-  const payload = payloads[place], part = chosen?.parts[place];
+  let payload = payloads[place], part = chosen?.parts[place];
   if (sending || !payload) return;
-  const which = color ? `the ${color} badge` : "the badge", job = sending = { stop: false };
+  let which = color ? `the ${color} badge` : "the badge";
+  const job = sending = { stop: false };
   let device = null, awake = null;
   $("busy").hidden = false;
   $("bar").removeAttribute("value");
   $("left").textContent = "";
   $("send").disabled = $("give").disabled = true;
   if (chosen.parts.length > 1) fillSeveral();
-  say(color ? `Choose "Badge ${color}" in the list. If it has no name yet, only ${which} should be in BT-PAIRING now.` : "Choose the badge in the list.");
+  say(color ? known.any() ? "Choose any of your badges in the list. The app knows which is which, whatever the list calls them." : `Choose the badge in the list. Only ${which} should be in BT-PAIRING now.` : "Choose the badge in the list.");
   try {
     device = await chooseDevice();
-    const other = color && /^Badge (\w+)/.exec(device.name ?? "")?.[1];
-    if (other && other !== color && !await question(`This badge is called "${device.name}". Send it the part for ${color} anyway?`))
-      throw new Error("Nothing was sent.");
+    if (color) {
+      color = await partFor(device, color);
+      place = orders.of(chosen).indexOf(color);
+      [payload, part, which] = [payloads[place], chosen.parts[place], `the ${color} badge`];
+    }
     say(`Sending to ${which}. Keep this page open and the phone near it.`);
     try { awake = await navigator.wakeLock?.request("screen"); } catch { /* the screen may go dark, then */ }
     await upload(device, payload, part.packed, job);
@@ -430,6 +461,7 @@ async function giveName() {
     // It only shows the new name after a restart, and restarts before it can answer
     await Promise.race([put(line, Uint8Array.of(1, 2)).catch(() => {}), pause(4000)]);
     tell(`Done. The badge restarts and is called "${name}" from now on.`, "good");
+    known.set(device, name);
     const next = $("name").selectedIndex + 1;
     if (next < $("name").length) $("name").selectedIndex = next;
   } catch (e) {
