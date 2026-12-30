@@ -1,6 +1,7 @@
 # LED badge
 
-Write animations for 44×11 LED name badges, preview them, and send them over USB or Bluetooth. Runs on Windows and Linux.
+Write animations for 44×11 LED name badges, preview them, and send them over USB or Bluetooth. Runs on Windows and Linux, and
+there is a [phone app](#from-a-phone).
 
 ![The program](docs/window.png)
 
@@ -52,7 +53,8 @@ On other distributions, install Python 3.11 or newer with venv and tkinter, copy
 2. Set **Badge** to the firmware it has.
 3. Pick an animation and press **Send this one**.
 
-With the original firmware, unplug the badge afterwards. Animations with shades can only be sent over USB.
+With the original firmware, unplug the badge afterwards. This program sends animations with
+shades only over USB. The phone app also sends them over Bluetooth.
 
 To combine several, press **Add to mix** for each, or **Add text...**, then **Send mix**. Saved mixes go into `mixes/`.
 
@@ -66,6 +68,29 @@ python led_badge.py --file library/simple/afk-simple.toml --badge original
 python led_badge.py --file library/shades/afk.toml --dry-run  # preview in the terminal, sends nothing
 python led_badge.py --help
 ```
+
+## From a phone
+
+**https://calnix.dev/led-animation-app/phone/** sends the included animations, and makes new ones from text, pictures and GIFs.
+There is nothing to install, but the browser needs Web Bluetooth:
+
+- **iPhone:** open the page in the free app [Bluefy](https://apps.apple.com/app/id1492822055). Safari can't use Bluetooth.
+- **Android:** Chrome should work. We haven't tried it.
+
+1. On the badge, hold the lower button to get to the menu. Go down to **BT-PAIRING** with the lower button, and hold the upper one
+   to choose it.
+2. Pick an animation, or make one under **Make your own**.
+3. Press **Send to badge** and choose the badge in the list. It is called LED Badge Magic or LSLED.
+
+| Firmware on your badge | How long it takes |
+|---|---|
+| Calnix's v2.4 or newer | seconds: 4 for AFK, about 30 for a long one. It carries on if the connection breaks |
+| Calnix's v2.0 to v2.2 | minutes: 5 for AFK, up to 25 |
+
+Pictures and GIFs become animations with shades, which need Calnix's firmware. Text also works without it.
+
+What you make can be kept on the phone. Nothing is sent anywhere but to the badge. The app is a single page,
+[docs/phone/index.html](docs/phone/index.html).
 
 ## Write your own animation
 
