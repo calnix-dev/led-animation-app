@@ -1,7 +1,7 @@
 # LED badge
 
-Write animations for 44×11 LED name badges, preview them, and send them over USB or Bluetooth. Runs on Windows and Linux, and
-there is a [phone app](#from-a-phone).
+Write animations for 44×11 LED name badges, preview them, and send them over USB or Bluetooth. Runs on Windows and Linux.
+From a phone, a [web page](#from-a-phone-without-a-cable) sends them over Bluetooth, without a cable.
 
 ![The program](docs/window.png)
 
@@ -49,12 +49,12 @@ On other distributions, install Python 3.11 or newer with venv and tkinter, copy
 
 ## Send something
 
-1. Plug the badge in. Or, for Bluetooth, turn on its Bluetooth mode and close the phone app.
+1. Plug the badge in. Or, for Bluetooth, turn on its Bluetooth mode, and close the app that came with the badge on your phone.
 2. Set **Badge** to the firmware it has.
 3. Pick an animation and press **Send this one**.
 
 With the original firmware, unplug the badge afterwards. This program sends animations with
-shades only over USB. The phone app also sends them over Bluetooth.
+shades only over USB. The [web page for phones](#from-a-phone-without-a-cable) also sends them over Bluetooth.
 
 To combine several, press **Add to mix** for each, or **Add text...**, then **Send mix**. Saved mixes go into `mixes/`.
 
@@ -69,12 +69,16 @@ python led_badge.py --file library/shades/afk.toml --dry-run  # preview in the t
 python led_badge.py --help
 ```
 
-## From a phone
+## From a phone, without a cable
 
-**https://calnix.dev/led-animation-app/phone/** sends the included animations, and makes new ones from text, pictures and GIFs.
-There is nothing to install, but the browser needs Web Bluetooth:
+**https://calnix.dev/led-animation-app/phone/**
 
-- **iPhone:** open the page in the free app [Bluefy](https://apps.apple.com/app/id1492822055). Safari can't use Bluetooth.
+This is a web page, not an app from an app store. It sends animations to the badge over Bluetooth, so you need neither a cable
+nor a computer. It has the included animations, and makes new ones from text, pictures and GIFs. The browser has to support Web
+Bluetooth:
+
+- **iPhone:** open the page in [Bluefy](https://apps.apple.com/app/id1492822055), a free browser from the App Store. Safari can't use
+  Bluetooth.
 - **Android:** Chrome should work. We haven't tried it.
 
 1. On the badge, hold the lower button to get to the menu. Go down to **BT-PAIRING** with the lower button, and hold the upper one
@@ -89,7 +93,7 @@ There is nothing to install, but the browser needs Web Bluetooth:
 
 Pictures and GIFs become animations with shades, which need Calnix's firmware. Text also works without it.
 
-What you make can be kept on the phone. Nothing is sent anywhere but to the badge. The app is a single page,
+What you make can be kept on the phone. Nothing is sent anywhere but to the badge. Everything is in one file,
 [docs/phone/index.html](docs/phone/index.html).
 
 ## Write your own animation
